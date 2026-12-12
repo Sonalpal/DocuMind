@@ -43,7 +43,7 @@ const upload = multer({
 // This assumes your existing SIMILARITY_THRESHOLD
 // represents ChromaDB cosine distance.
 
-const QDRANT_SCORE_THRESHOLD = 1 - SIMILARITY_THRESHOLD;
+
 
 // --------------------------------------------------
 // Helper: Convert Qdrant points into application data
