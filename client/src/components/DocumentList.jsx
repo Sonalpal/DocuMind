@@ -1,12 +1,7 @@
-
 import { useState, useEffect } from "react";
 import API_URL from "../api";
 
-function DocumentList({
-  refresh,
-  selectedUploadId,
-  onSelectDocument,
-}) {
+function DocumentList({ refresh, selectedUploadId, onSelectDocument }) {
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -19,9 +14,7 @@ function DocumentList({
         setLoading(true);
         setError("");
 
-        const response = await fetch(
-          `${API_URL}/api/documents`
-        );
+        const response = await fetch(`${API_URL}/api/documents`);
 
         const responseText = await response.text();
 
@@ -35,19 +28,17 @@ function DocumentList({
           data = JSON.parse(responseText);
         } catch {
           throw new Error(
-            "Server returned an invalid response. Check the API URL."
+            "Server returned an invalid response. Check the API URL.",
           );
         }
 
         if (!response.ok) {
-          throw new Error(
-            data.error || "Failed to fetch documents."
-          );
+          throw new Error(data.error || "Failed to fetch documents.");
         }
 
         setDocuments(data.documents || []);
-
       } catch (error) {
+        console.error("Fetch documents error:", error);
         setError(error.message);
       } finally {
         setLoading(false);
@@ -60,7 +51,7 @@ function DocumentList({
   // Delete a document
   const handleDelete = async (doc) => {
     const confirmed = window.confirm(
-      `Are you sure you want to delete "${doc.filename}"?`
+      `Are you sure you want to delete "${doc.filename}"?`,
     );
 
     if (!confirmed) return;
@@ -69,46 +60,46 @@ function DocumentList({
       setDeleteLoadingId(doc.uploadId);
       setError("");
 
-      const response = await fetch(
-        `${API_URL}/api/documents/${doc.uploadId}`,
-        {
-          method: "DELETE",
-        }
-      );
+      const deleteUrl = `${API_URL}/api/documents/${encodeURIComponent(doc.uploadId)}`;
+
+      console.log("Delete URL:", deleteUrl);
+      console.log("Upload ID:", doc.uploadId);
+
+      const response = await fetch(deleteUrl, {
+        method: "DELETE",
+      });
+
+      console.log("Delete status:", response.status);
 
       const responseText = await response.text();
 
-      if (!responseText.trim()) {
-        throw new Error("Server returned an empty response.");
-      }
+      console.log("Delete response:", responseText);
 
       let data;
 
       try {
         data = JSON.parse(responseText);
       } catch {
-        throw new Error(
-          "Server returned an invalid response."
-        );
+        throw new Error(responseText || "Server returned an invalid response.");
       }
 
       if (!response.ok) {
-        throw new Error(
-          data.error || "Failed to delete PDF."
-        );
+        throw new Error(data.error || "Failed to delete PDF.");
       }
 
+      // Remove deleted document from frontend
       setDocuments((previousDocuments) =>
-        previousDocuments.filter(
-          (item) => item.uploadId !== doc.uploadId
-        )
+        previousDocuments.filter((item) => item.uploadId !== doc.uploadId),
       );
 
+      // Clear selection if deleted document was selected
       if (selectedUploadId === doc.uploadId) {
         onSelectDocument(null);
       }
 
+      console.log("Document deleted successfully:", data);
     } catch (error) {
+      console.error("Delete document error:", error);
       setError(error.message);
     } finally {
       setDeleteLoadingId(null);
@@ -117,13 +108,10 @@ function DocumentList({
 
   return (
     <div className="document-list">
-
       <div className="document-toolbar">
         <div>
           <h3>Uploaded Files</h3>
-          <p>
-            {documents.length} documents in your knowledge base
-          </p>
+          <p>{documents.length} documents in your knowledge base</p>
         </div>
 
         <button
@@ -134,17 +122,9 @@ function DocumentList({
         </button>
       </div>
 
-      {loading && (
-        <div className="document-message">
-          Loading documents...
-        </div>
-      )}
+      {loading && <div className="document-message">Loading documents...</div>}
 
-      {!loading && error && (
-        <div className="document-error">
-          {error}
-        </div>
-      )}
+      {!loading && error && <div className="document-error">{error}</div>}
 
       {!loading && documents.length === 0 && !error && (
         <div className="empty-state">
@@ -156,9 +136,7 @@ function DocumentList({
 
       {!loading && documents.length > 0 && (
         <div className="documents-table-wrap">
-
           <table className="documents-table">
-
             <thead>
               <tr>
                 <th>Document</th>
@@ -170,11 +148,9 @@ function DocumentList({
 
             <tbody>
               {documents.map((doc) => {
-                const isSelected =
-                  selectedUploadId === doc.uploadId;
+                const isSelected = selectedUploadId === doc.uploadId;
 
-                const isDeleting =
-                  deleteLoadingId === doc.uploadId;
+                const isDeleting = deleteLoadingId === doc.uploadId;
 
                 return (
                   <tr
@@ -183,19 +159,13 @@ function DocumentList({
                   >
                     <td>
                       <div className="table-document">
-                        <div className="table-pdf-icon">
-                          PDF
-                        </div>
+                        <div className="table-pdf-icon">PDF</div>
 
-                        <span title={doc.filename}>
-                          {doc.filename}
-                        </span>
+                        <span title={doc.filename}>{doc.filename}</span>
                       </div>
                     </td>
 
-                    <td className="chunk-count">
-                      {doc.totalChunks}
-                    </td>
+                    <td className="chunk-count">{doc.totalChunks}</td>
 
                     <td>
                       <span
@@ -203,24 +173,19 @@ function DocumentList({
                           isSelected ? "selected-status" : ""
                         }`}
                       >
-                        {isSelected
-                          ? "Selected"
-                          : "Available"}
+                        {isSelected ? "Selected" : "Available"}
                       </span>
                     </td>
 
                     <td>
                       <div className="document-actions">
-
                         <button
                           className={`table-select-btn ${
                             isSelected ? "deselect-btn" : ""
                           }`}
                           disabled={isDeleting}
                           onClick={() =>
-                            onSelectDocument(
-                              isSelected ? null : doc.uploadId
-                            )
+                            onSelectDocument(isSelected ? null : doc.uploadId)
                           }
                         >
                           {isSelected ? "Deselect" : "Select"}
@@ -231,22 +196,17 @@ function DocumentList({
                           disabled={isDeleting}
                           onClick={() => handleDelete(doc)}
                         >
-                          {isDeleting
-                            ? "Deleting..."
-                            : "Delete"}
+                          {isDeleting ? "Deleting..." : "Delete"}
                         </button>
-
                       </div>
                     </td>
                   </tr>
                 );
               })}
             </tbody>
-
           </table>
         </div>
       )}
-
     </div>
   );
 }
