@@ -43,8 +43,6 @@ const upload = multer({
 // This assumes your existing SIMILARITY_THRESHOLD
 // represents ChromaDB cosine distance.
 
-
-
 // --------------------------------------------------
 // Helper: Convert Qdrant points into application data
 // --------------------------------------------------
@@ -557,6 +555,7 @@ router.delete("/:uploadId", async (req, res) => {
 
     return res.status(500).json({
       error: "Unable to delete PDF.",
+      details: error.message,
     });
   }
 });
