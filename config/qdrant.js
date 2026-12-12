@@ -1,3 +1,4 @@
+
 import { QdrantClient } from "@qdrant/js-client-rest";
 
 // Qdrant Cloud connection
@@ -29,7 +30,7 @@ export const connectQdrant = async () => {
 
     // Check whether DocuMind collection exists
     const collectionExists = collections.collections.some(
-      (collection) => collection.name === COLLECTION_NAME,
+      (collection) => collection.name === COLLECTION_NAME
     );
 
     // Create collection if it does not exist
@@ -53,7 +54,9 @@ export const connectQdrant = async () => {
       field_schema: "keyword",
     });
 
+    console.log("Payload index ready: documentHash");
     console.log("Payload index ready: uploadId");
+
   } catch (error) {
     console.error("Qdrant initialization failed:", error);
     throw error;
