@@ -1,4 +1,3 @@
-
 import express from "express";
 import multer from "multer";
 import { PDFParse } from "pdf-parse";
@@ -8,14 +7,9 @@ import { generateAnswer } from "../services/answerService.js";
 import { splitIntoChunks } from "../services/chunkingService.js";
 import { generateEmbedding } from "../services/embeddingService.js";
 
-import qdrant, {
-  COLLECTION_NAME,
-} from "../config/qdrant.js";
+import qdrant, { COLLECTION_NAME } from "../config/qdrant.js";
 
-import {
-  SIMILARITY_THRESHOLD,
-  TOP_K,
-} from "../config/ragConfig.js";
+import { QDRANT_SCORE_THRESHOLD, TOP_K } from "../config/ragConfig.js";
 
 const router = express.Router();
 
@@ -96,8 +90,10 @@ const getAllPoints = async (filter = undefined) => {
 
     allPoints.push(...result.points);
 
-    if (result.next_page_offset === null ||
-        result.next_page_offset === undefined) {
+    if (
+      result.next_page_offset === null ||
+      result.next_page_offset === undefined
+    ) {
       break;
     }
 
@@ -144,8 +140,7 @@ router.post("/upload", upload.single("file"), async (req, res) => {
     }
   };
 
-  const delay = (ms) =>
-    new Promise((resolve) => setTimeout(resolve, ms));
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   try {
     checkCancelled();
@@ -164,25 +159,22 @@ router.post("/upload", upload.single("file"), async (req, res) => {
     checkCancelled();
 
     // 2. Check whether the PDF already exists
-    const existingDocument = await qdrant.scroll(
-      COLLECTION_NAME,
-      {
-        filter: {
-          must: [
-            {
-              key: "documentHash",
-              match: {
-                value: documentHash,
-              },
+    const existingDocument = await qdrant.scroll(COLLECTION_NAME, {
+      filter: {
+        must: [
+          {
+            key: "documentHash",
+            match: {
+              value: documentHash,
             },
-          ],
-        },
+          },
+        ],
+      },
 
-        limit: 1,
-        with_payload: true,
-        with_vector: false,
-      }
-    );
+      limit: 1,
+      with_payload: true,
+      with_vector: false,
+    });
 
     checkCancelled();
 
@@ -284,7 +276,6 @@ router.post("/upload", upload.single("file"), async (req, res) => {
       totalEmbeddings: embeddings.length,
       uploadId,
     });
-
   } catch (error) {
     if (signal.aborted || error.name === "AbortError") {
       console.log("PDF upload cancelled.");
@@ -297,10 +288,7 @@ router.post("/upload", upload.single("file"), async (req, res) => {
             wait: true,
           });
         } catch (cleanupError) {
-          console.error(
-            "Cancelled upload cleanup failed:",
-            cleanupError
-          );
+          console.error("Cancelled upload cleanup failed:", cleanupError);
         }
       }
 
@@ -315,7 +303,6 @@ router.post("/upload", upload.single("file"), async (req, res) => {
         error: error.message || "PDF upload failed.",
       });
     }
-
   } finally {
     req.removeListener("aborted", abortUpload);
     res.removeListener("close", handleResponseClose);
@@ -371,7 +358,6 @@ router.post("/searchQuery", async (req, res) => {
 
       results: relevantMatches,
     });
-
   } catch (error) {
     console.error("Search error:", error);
 
@@ -485,7 +471,7 @@ Filename: ${chunk.metadata.filename}
 Chunk: ${chunk.metadata.chunkIndex}
 
 Content:
-${chunk.document}`
+${chunk.document}`,
       )
       .join("\n\n----------------\n\n");
 
@@ -509,7 +495,6 @@ ${chunk.document}`
         score: chunk.score,
       })),
     });
-
   } catch (error) {
     console.error("RAG error:", error);
 
@@ -567,7 +552,6 @@ router.delete("/:uploadId", async (req, res) => {
       uploadId,
       deletedChunks: existingChunks.length,
     });
-
   } catch (error) {
     console.error("PDF deletion error:", error);
 
@@ -614,7 +598,6 @@ router.get("/", async (req, res) => {
 
       documents: Array.from(documents.values()),
     });
-
   } catch (error) {
     console.error("Document listing error:", error);
 
