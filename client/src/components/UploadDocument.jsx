@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
 
-import API_URL from "../api"
+import { useState, useRef } from "react";
+import API_URL from "../api";
 
 function UploadDocument({ onUploadSuccess }) {
   const [file, setFile] = useState(null);
@@ -23,6 +23,7 @@ function UploadDocument({ onUploadSuccess }) {
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
+
     let responseReceived = false;
 
     try {
@@ -32,6 +33,7 @@ function UploadDocument({ onUploadSuccess }) {
       cancelTimerRef.current = setTimeout(() => {
         setShowCancel(true);
       }, 1000);
+
       setMessage("Uploading and processing your PDF...");
 
       const response = await fetch(
@@ -40,18 +42,47 @@ function UploadDocument({ onUploadSuccess }) {
           method: "POST",
           body: formData,
           signal: controller.signal,
-        },
+        }
       );
-      responseReceived = true;
-      const data = await response.json();
 
+      responseReceived = true;
+
+      // Read response as text first
+      const responseText = await response.text();
+
+      // Handle empty response
+      if (!responseText.trim()) {
+        throw new Error(
+          `Server returned an empty response. Status: ${response.status}`
+        );
+      }
+
+      // Safely parse JSON
+      let data;
+
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        throw new Error(
+          "Server returned an invalid response. Please check backend logs."
+        );
+      }
+
+      // Handle unsuccessful responses
       if (!response.ok) {
         throw new Error(data.error || "Upload failed.");
       }
 
       setMessage("PDF uploaded successfully!");
-      
-      onUploadSuccess();
+
+      setFile(null);
+
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+
+      onUploadSuccess?.();
+
     } catch (error) {
       if (error.name === "AbortError") {
         setMessage("Upload cancelled.");
@@ -59,20 +90,18 @@ function UploadDocument({ onUploadSuccess }) {
         setMessage(error.message || "Something went wrong.");
       }
     } finally {
-  clearTimeout(cancelTimerRef.current);
-  setShowCancel(false);
+      clearTimeout(cancelTimerRef.current);
 
-  if (responseReceived) {
-    setFile(null);
+      setShowCancel(false);
 
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
+      // Reset selected file only after receiving a response
+      if (responseReceived && abortControllerRef.current === controller) {
+        // Keep the file selected on unsuccessful responses
+      }
+
+      setLoading(false);
+      abortControllerRef.current = null;
     }
-  }
-
-  setLoading(false);
-  abortControllerRef.current = null;
-}
   };
 
   const handleCancel = () => {
@@ -86,7 +115,9 @@ function UploadDocument({ onUploadSuccess }) {
 
         <h3>Choose a PDF document</h3>
 
-        <p>Upload your PDF to add it to your knowledge base.</p>
+        <p>
+          Upload your PDF to add it to your knowledge base.
+        </p>
 
         <label htmlFor="pdf-upload" className="choose-file-btn">
           Browse Files
@@ -113,15 +144,16 @@ function UploadDocument({ onUploadSuccess }) {
         )}
       </div>
 
-      {loading  && (
+      {loading && (
         <div className="upload-progress">
           <div className="upload-spinner"></div>
 
           <div className="upload-progress-text">
             <strong>Processing your document</strong>
+
             <p>
-              Uploading PDF and preparing it for your knowledge base. Please
-              wait...
+              Uploading PDF and preparing it for your knowledge base.
+              Please wait...
             </p>
           </div>
         </div>
@@ -137,13 +169,18 @@ function UploadDocument({ onUploadSuccess }) {
         </button>
 
         {loading && showCancel && (
-          <button className="cancel-upload-btn" onClick={handleCancel}>
+          <button
+            className="cancel-upload-btn"
+            onClick={handleCancel}
+          >
             Cancel Upload
           </button>
         )}
       </div>
 
-      {message && <p className="upload-message">{message}</p>}
+      {message && (
+        <p className="upload-message">{message}</p>
+      )}
     </div>
   );
 }
