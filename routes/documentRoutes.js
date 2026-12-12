@@ -507,64 +507,50 @@ ${chunk.document}`,
 // --------------------------------------------------
 
 
-router.delete("/:uploadId", async (req, res) => {
-  let stage = "initializing";
 
+router.delete("/:uploadId", async (req, res) => {
   try {
     const { uploadId } = req.params;
 
-    const filter = {
-      must: [
-        {
-          key: "uploadId",
-          match: {
-            value: uploadId,
-          },
-        },
-      ],
-    };
+    // 1. Retrieve all points without a Qdrant filter
+    const allPoints = await getAllPoints();
 
-    // Step 1: Find matching chunks
-    stage = "fetching existing chunks";
+    // 2. Find chunks belonging to this PDF in Node.js
+    const existingChunks = allPoints.filter(
+      (point) => point.payload?.uploadId === uploadId
+    );
 
-    const existingChunks = await getAllPoints(filter);
-
-    console.log("Matching chunks:", existingChunks.length);
-
+    // 3. Check whether PDF exists
     if (existingChunks.length === 0) {
       return res.status(404).json({
         error: "PDF not found.",
       });
     }
 
-    // Step 2: Delete matching chunks
-    stage = "deleting chunks from Qdrant";
+    // 4. Extract Qdrant point IDs
+    const pointIds = existingChunks.map((point) => point.id);
 
-    const deleteResult = await qdrant.delete(COLLECTION_NAME, {
-      filter,
+    // 5. Delete points directly by ID
+    await qdrant.delete(COLLECTION_NAME, {
+      points: pointIds,
       wait: true,
     });
 
-    console.log("Qdrant delete result:", deleteResult);
+    console.log(
+      `Deleted ${pointIds.length} chunks for PDF: ${uploadId}`
+    );
 
     return res.json({
       message: "PDF and its chunks deleted successfully.",
       uploadId,
-      deletedChunks: existingChunks.length,
+      deletedChunks: pointIds.length,
     });
 
   } catch (error) {
-    console.error("PDF deletion failed at stage:", stage);
-    console.error("Full error:", error);
-    console.error("Error data:", error.data);
-    console.error(
-      "Serialized error:",
-      JSON.stringify(error, Object.getOwnPropertyNames(error))
-    );
+    console.error("PDF deletion error:", error);
 
     return res.status(500).json({
       error: "Unable to delete PDF.",
-      stage,
       details:
         error.data?.status?.error ||
         error.message ||
@@ -572,6 +558,7 @@ router.delete("/:uploadId", async (req, res) => {
     });
   }
 });
+
 
 
 // --------------------------------------------------
