@@ -1,4 +1,3 @@
-
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -27,7 +26,12 @@ const startServer = async () => {
       console.log(`Server running on port ${PORT}`);
     });
   } catch (error) {
-    console.error("Failed to start server:", error.message);
+    console.error("Failed to start server:", {
+      name: error.name,
+      message: error.message,
+      cause: error.cause?.message,
+      code: error.cause?.code,
+    });
     process.exit(1);
   }
 };
