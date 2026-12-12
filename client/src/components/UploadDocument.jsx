@@ -1,5 +1,5 @@
 
-import API_URL from "./api"
+import API_URL from "../api"
 
 function UploadDocument({ onUploadSuccess }) {
   const [file, setFile] = useState(null);

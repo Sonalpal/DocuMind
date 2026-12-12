@@ -1,5 +1,5 @@
 import { useState } from "react";
-import API_URL from "./api"
+import API_URL from "../api"
 
 function Chat({ selectedUploadId }) {
   const [query, setQuery] = useState("");
