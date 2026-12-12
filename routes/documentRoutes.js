@@ -508,6 +508,7 @@ ${chunk.document}`,
 
 
 
+
 router.delete("/:uploadId", async (req, res) => {
   try {
     const { uploadId } = req.params;
@@ -558,6 +559,7 @@ router.delete("/:uploadId", async (req, res) => {
     });
   }
 });
+
 
 
 
