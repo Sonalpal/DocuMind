@@ -552,10 +552,11 @@ router.delete("/:uploadId", async (req, res) => {
     });
   } catch (error) {
     console.error("PDF deletion error:", error);
+    console.error("Qdrant error details:", error.data);
 
     return res.status(500).json({
       error: "Unable to delete PDF.",
-      details: error.message,
+      details: error.data?.status?.error || error.message || "Unknown error",
     });
   }
 });
