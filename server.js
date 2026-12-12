@@ -1,8 +1,11 @@
+
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
+
 import searchRoutes from "./routes/searchRoutes.js";
 import documentRoutes from "./routes/documentRoutes.js";
+import { connectQdrant } from "./config/qdrant.js";
 
 const app = express();
 
@@ -14,6 +17,19 @@ app.use("/api/documents", documentRoutes);
 
 const PORT = process.env.PORT || 5000;
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+const startServer = async () => {
+  try {
+    // Connect to Qdrant and initialize the collection
+    await connectQdrant();
+
+    // Start Express server after successful connection
+    app.listen(PORT, () => {
+      console.log(`Server running on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error("Failed to start server:", error.message);
+    process.exit(1);
+  }
+};
+
+startServer();

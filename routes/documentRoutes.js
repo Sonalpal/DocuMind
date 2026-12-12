@@ -1,20 +1,35 @@
+
 import express from "express";
 import multer from "multer";
 import { PDFParse } from "pdf-parse";
+import { randomUUID, createHash } from "node:crypto";
+
 import { generateAnswer } from "../services/answerService.js";
 import { splitIntoChunks } from "../services/chunkingService.js";
 import { generateEmbedding } from "../services/embeddingService.js";
-import { collection } from "../config/chroma.js";
-import { randomUUID, createHash } from "node:crypto";
-import { SIMILARITY_THRESHOLD, TOP_K } from "../config/ragConfig.js";
+
+import qdrant, {
+  COLLECTION_NAME,
+} from "../config/qdrant.js";
+
+import {
+  SIMILARITY_THRESHOLD,
+  TOP_K,
+} from "../config/ragConfig.js";
 
 const router = express.Router();
 
+// --------------------------------------------------
+// Multer configuration
+// --------------------------------------------------
+
 const upload = multer({
   storage: multer.memoryStorage(),
+
   limits: {
     fileSize: 10 * 1024 * 1024,
   },
+
   fileFilter: (req, file, cb) => {
     if (file.mimetype === "application/pdf") {
       cb(null, true);
@@ -24,6 +39,77 @@ const upload = multer({
   },
 });
 
+// --------------------------------------------------
+// Similarity threshold conversion
+// --------------------------------------------------
+
+// ChromaDB cosine distance = 1 - cosine similarity.
+// Qdrant cosine score = cosine similarity.
+//
+// This assumes your existing SIMILARITY_THRESHOLD
+// represents ChromaDB cosine distance.
+
+const QDRANT_SCORE_THRESHOLD = 1 - SIMILARITY_THRESHOLD;
+
+// --------------------------------------------------
+// Helper: Convert Qdrant points into application data
+// --------------------------------------------------
+
+const formatPoint = (point) => {
+  const payload = point.payload || {};
+
+  return {
+    id: point.id,
+
+    document: payload.document,
+
+    metadata: {
+      filename: payload.filename,
+      chunkIndex: payload.chunkIndex,
+      documentHash: payload.documentHash,
+      uploadId: payload.uploadId,
+    },
+
+    score: point.score,
+
+    // Preserve the old ChromaDB-style distance field
+    distance: 1 - point.score,
+  };
+};
+
+// --------------------------------------------------
+// Helper: Retrieve all points using pagination
+// --------------------------------------------------
+
+const getAllPoints = async (filter = undefined) => {
+  const allPoints = [];
+  let offset = undefined;
+
+  while (true) {
+    const result = await qdrant.scroll(COLLECTION_NAME, {
+      limit: 1000,
+      offset,
+      filter,
+      with_payload: true,
+      with_vector: false,
+    });
+
+    allPoints.push(...result.points);
+
+    if (result.next_page_offset === null ||
+        result.next_page_offset === undefined) {
+      break;
+    }
+
+    offset = result.next_page_offset;
+  }
+
+  return allPoints;
+};
+
+// --------------------------------------------------
+// 1. Upload PDF
+// --------------------------------------------------
 
 router.post("/upload", upload.single("file"), async (req, res) => {
   let parser;
@@ -40,7 +126,7 @@ router.post("/upload", upload.single("file"), async (req, res) => {
     }
   };
 
-  // Detect when the browser cancels or disconnects.
+  // Detect when browser cancels or disconnects
   const handleResponseClose = () => {
     if (!res.writableEnded) {
       abortUpload();
@@ -70,32 +156,50 @@ router.post("/upload", upload.single("file"), async (req, res) => {
       });
     }
 
+    // 1. Generate SHA-256 hash
     const documentHash = createHash("sha256")
       .update(req.file.buffer)
       .digest("hex");
 
     checkCancelled();
 
-    const existingDocument = await collection.get({
-      where: { documentHash },
-      include: ["metadatas"],
-    });
+    // 2. Check whether the PDF already exists
+    const existingDocument = await qdrant.scroll(
+      COLLECTION_NAME,
+      {
+        filter: {
+          must: [
+            {
+              key: "documentHash",
+              match: {
+                value: documentHash,
+              },
+            },
+          ],
+        },
+
+        limit: 1,
+        with_payload: true,
+        with_vector: false,
+      }
+    );
 
     checkCancelled();
 
-    if (existingDocument.ids.length > 0) {
+    if (existingDocument.points.length > 0) {
       return res.status(409).json({
         error: "This PDF has already been uploaded.",
       });
     }
 
-    // 1. Parse PDF
+    // 3. Parse PDF
     parser = new PDFParse({
       data: req.file.buffer,
     });
 
-    // 2. Extract text
+    // 4. Extract text
     const result = await parser.getText();
+
     checkCancelled();
 
     const extractedText = result.text;
@@ -106,16 +210,24 @@ router.post("/upload", upload.single("file"), async (req, res) => {
       });
     }
 
-    // 3. Divide text into chunks
+    // 5. Divide text into chunks
     const chunks = splitIntoChunks(extractedText);
+
+    if (chunks.length === 0) {
+      return res.status(400).json({
+        error: "No readable text chunks found in the PDF.",
+      });
+    }
 
     checkCancelled();
 
-    // Generate IDs before embedding so we can clean up if needed.
+    // 6. Generate upload ID
     uploadId = randomUUID();
-    ids = chunks.map((_, index) => `${uploadId}-${index}`);
 
-    // 4. Generate embeddings sequentially
+    // Qdrant requires UUID or unsigned integer point IDs
+    ids = chunks.map(() => randomUUID());
+
+    // 7. Generate embeddings sequentially
     const embeddings = [];
 
     for (let i = 0; i < chunks.length; i++) {
@@ -127,38 +239,42 @@ router.post("/upload", upload.single("file"), async (req, res) => {
 
       embeddings.push(embedding);
 
-      // Wait between requests to reduce quota spikes.
+      // Wait between requests to reduce quota spikes
       if (i < chunks.length - 1) {
         await delay(2000);
         checkCancelled();
       }
     }
 
-    // 5. Generate metadata
-    const metadatas = chunks.map((_, index) => ({
-      filename: req.file.originalname,
-      chunkIndex: index,
-      documentHash,
-      uploadId,
+    // 8. Generate Qdrant points
+    const points = chunks.map((chunk, index) => ({
+      id: ids[index],
+
+      vector: embeddings[index],
+
+      payload: {
+        document: chunk,
+        filename: req.file.originalname,
+        chunkIndex: index,
+        documentHash,
+        uploadId,
+      },
     }));
 
     checkCancelled();
 
-    // 6. Store everything in ChromaDB
-    await collection.upsert({
-      ids,
-      documents: chunks,
-      embeddings,
-      metadatas,
+    // 9. Store everything in Qdrant
+    await qdrant.upsert(COLLECTION_NAME, {
+      points,
+      wait: true,
     });
 
     upsertCompleted = true;
 
-    // If cancellation happened while ChromaDB was saving,
-    // remove the newly inserted chunks.
+    // Clean up if cancellation happened while saving
     checkCancelled();
 
-    // 7. Send response
+    // 10. Send response
     return res.json({
       message: "PDF uploaded and indexed successfully!",
       filename: req.file.originalname,
@@ -173,16 +289,22 @@ router.post("/upload", upload.single("file"), async (req, res) => {
     if (signal.aborted || error.name === "AbortError") {
       console.log("PDF upload cancelled.");
 
-      // Clean up if the document was already stored.
+      // Delete newly inserted points if upload was cancelled
       if (upsertCompleted && ids.length > 0) {
         try {
-          await collection.delete({ ids });
+          await qdrant.delete(COLLECTION_NAME, {
+            points: ids,
+            wait: true,
+          });
         } catch (cleanupError) {
-          console.error("Cancelled upload cleanup failed:", cleanupError);
+          console.error(
+            "Cancelled upload cleanup failed:",
+            cleanupError
+          );
         }
       }
 
-      // The client has disconnected; do not send a response.
+      // Client disconnected; do not send a response
       return;
     }
 
@@ -193,6 +315,7 @@ router.post("/upload", upload.single("file"), async (req, res) => {
         error: error.message || "PDF upload failed.",
       });
     }
+
   } finally {
     req.removeListener("aborted", abortUpload);
     res.removeListener("close", handleResponseClose);
@@ -203,6 +326,9 @@ router.post("/upload", upload.single("file"), async (req, res) => {
   }
 });
 
+// --------------------------------------------------
+// 2. Search Query
+// --------------------------------------------------
 
 router.post("/searchQuery", async (req, res) => {
   try {
@@ -218,57 +344,52 @@ router.post("/searchQuery", async (req, res) => {
     // 2. Generate query embedding
     const queryEmbedding = await generateEmbedding(query.trim());
 
-    // 3. Retrieve chunks from ChromaDB
-    const results = await collection.query({
-      queryEmbeddings: [queryEmbedding],
-      nResults: TOP_K,
+    // 3. Retrieve chunks from Qdrant
+    const results = await qdrant.query(COLLECTION_NAME, {
+      query: queryEmbedding,
+      limit: TOP_K,
+      with_payload: true,
+      with_vector: false,
     });
 
-    // 4. Extract ChromaDB response arrays
-    const documents = results.documents?.[0] ?? [];
-    const metadatas = results.metadatas?.[0] ?? [];
-    const ids = results.ids?.[0] ?? [];
-    const distances = results.distances?.[0] ?? [];
+    // 4. Extract Qdrant points
+    const matches = results.points.map(formatPoint);
 
-    // 5. Combine data into an array of objects
-    const matches = documents.map((document, index) => ({
-      id: ids[index],
-      document,
-      metadata: metadatas[index] ?? {},
-      distance: distances[index],
-    }));
-
-    // 6. Apply similarity threshold
-    const threshold = SIMILARITY_THRESHOLD;
-
+    // 5. Apply similarity threshold
     const relevantMatches = matches.filter((match) => {
       return (
-        typeof match.distance === "number" &&
-        Number.isFinite(match.distance) &&
-        match.distance <= threshold
+        typeof match.score === "number" &&
+        Number.isFinite(match.score) &&
+        match.score >= QDRANT_SCORE_THRESHOLD
       );
     });
 
-    // 7. Return filtered results
-    res.json({
+    // 6. Return filtered results
+    return res.json({
       query: query.trim(),
       totalResults: relevantMatches.length,
+
       results: relevantMatches,
     });
+
   } catch (error) {
     console.error("Search error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       error: error.message,
     });
   }
 });
 
+// --------------------------------------------------
+// 3. Ask Question (RAG)
+// --------------------------------------------------
+
 router.post("/ask", async (req, res) => {
   try {
     const { query, uploadId } = req.body;
 
-    // 1. Validate the user's question
+    // 1. Validate user's question
     if (!query || typeof query !== "string" || !query.trim()) {
       return res.status(400).json({
         error: "Please provide a valid question.",
@@ -285,32 +406,36 @@ router.post("/ask", async (req, res) => {
       });
     }
 
-    // 3. Generate embedding for the user's question
+    // 3. Generate embedding for user's question
     const queryEmbedding = await generateEmbedding(query.trim());
 
-    // 4. Prepare ChromaDB query options
-    const queryOptions = {
-      queryEmbeddings: [queryEmbedding],
-      nResults: TOP_K,
-    };
+    // 4. Prepare Qdrant filter
+    const filter = uploadId
+      ? {
+          must: [
+            {
+              key: "uploadId",
+              match: {
+                value: uploadId.trim(),
+              },
+            },
+          ],
+        }
+      : undefined;
 
-    // Apply document filter if a specific PDF is selected
-    if (uploadId) {
-      queryOptions.where = {
-        uploadId: uploadId.trim(),
-      };
-    }
-
-    // 5. Retrieve relevant chunks from ChromaDB
-    const results = await collection.query(queryOptions);
+    // 5. Retrieve relevant chunks from Qdrant
+    const results = await qdrant.query(COLLECTION_NAME, {
+      query: queryEmbedding,
+      limit: TOP_K,
+      filter,
+      with_payload: true,
+      with_vector: false,
+    });
 
     // 6. Extract documents and metadata
-    const documents = results.documents?.[0] ?? [];
-    const metadatas = results.metadatas?.[0] ?? [];
-    const ids = results.ids?.[0] ?? [];
-    const distances = results.distances?.[0] ?? [];
+    const retrievedChunks = results.points.map(formatPoint);
 
-    if (documents.length === 0) {
+    if (retrievedChunks.length === 0) {
       return res.status(404).json({
         message: uploadId
           ? "No content found in the selected PDF."
@@ -318,16 +443,7 @@ router.post("/ask", async (req, res) => {
       });
     }
 
-    // 7. Prepare retrieved chunks with their source information
-    const retrievedChunks = documents.map((document, index) => ({
-      id: ids[index],
-      document,
-      filename: metadatas[index]?.filename,
-      chunkIndex: metadatas[index]?.chunkIndex,
-      distance: distances[index],
-    }));
-
-    // 8. Remove exact duplicate chunks
+    // 7. Remove exact duplicate chunks
     const seen = new Set();
 
     const uniqueChunks = retrievedChunks.filter((chunk) => {
@@ -339,51 +455,61 @@ router.post("/ask", async (req, res) => {
       return true;
     });
 
-    // 9. Apply similarity threshold
+    // 8. Apply similarity threshold
     const relevantChunks = uniqueChunks.filter((chunk) => {
       return (
-        typeof chunk.distance === "number" &&
-        Number.isFinite(chunk.distance) &&
-        chunk.distance <= SIMILARITY_THRESHOLD
+        typeof chunk.score === "number" &&
+        Number.isFinite(chunk.score) &&
+        chunk.score >= QDRANT_SCORE_THRESHOLD
       );
     });
 
-    // 10. Handle case when no relevant chunks are found
+    // 9. Handle case when no relevant chunks are found
     if (relevantChunks.length === 0) {
       return res.status(200).json({
         question: query.trim(),
+
         answer:
           "I couldn't find sufficiently relevant information in the uploaded documents.",
+
         sources: [],
       });
     }
 
-    // 11. Combine retrieved chunks into one context string
+    // 10. Combine retrieved chunks into one context string
     const context = relevantChunks
       .map(
         (chunk, index) =>
           `Source ${index + 1}:
-Filename: ${chunk.filename}
-Chunk: ${chunk.chunkIndex}
+Filename: ${chunk.metadata.filename}
+Chunk: ${chunk.metadata.chunkIndex}
 
 Content:
-${chunk.document}`,
+${chunk.document}`
       )
       .join("\n\n----------------\n\n");
 
-    // 12. Generate an answer using OpenRouter
+    // 11. Generate answer using OpenRouter
     const answer = await generateAnswer(query.trim(), context);
 
-    // 13. Return answer and source information
+    // 12. Return answer and source information
     return res.json({
       question: query.trim(),
+
       answer,
+
       sources: relevantChunks.map((chunk) => ({
-        filename: chunk.filename,
-        chunkIndex: chunk.chunkIndex,
+        filename: chunk.metadata.filename,
+        chunkIndex: chunk.metadata.chunkIndex,
+
+        // Preserve the previous distance field
         distance: chunk.distance,
+
+        // Also provide the Qdrant similarity score
+        score: chunk.score,
       })),
     });
+
   } catch (error) {
     console.error("RAG error:", error);
 
@@ -393,53 +519,79 @@ ${chunk.document}`,
   }
 });
 
+// --------------------------------------------------
+// 4. Delete a PDF
+// --------------------------------------------------
+
 router.delete("/:uploadId", async (req, res) => {
   try {
     const { uploadId } = req.params;
 
-    // Find all chunks belonging to this PDF
-    const existingChunks = await collection.get({
-      where: {
-        uploadId: uploadId,
-      },
-      include: ["metadatas"],
+    // 1. Find all chunks belonging to this PDF
+    const existingChunks = await getAllPoints({
+      must: [
+        {
+          key: "uploadId",
+          match: {
+            value: uploadId,
+          },
+        },
+      ],
     });
 
-    // Check whether this PDF exists
-    if (existingChunks.ids.length === 0) {
+    // 2. Check whether PDF exists
+    if (existingChunks.length === 0) {
       return res.status(404).json({
         error: "PDF not found.",
       });
     }
 
-    // Delete all chunks belonging to this PDF
-    await collection.delete({
-      ids: existingChunks.ids,
+    // 3. Delete all chunks belonging to this PDF
+    await qdrant.delete(COLLECTION_NAME, {
+      filter: {
+        must: [
+          {
+            key: "uploadId",
+            match: {
+              value: uploadId,
+            },
+          },
+        ],
+      },
+
+      wait: true,
     });
 
-    res.json({
+    return res.json({
       message: "PDF and its chunks deleted successfully.",
-      uploadId: uploadId,
-      deletedChunks: existingChunks.ids.length,
+      uploadId,
+      deletedChunks: existingChunks.length,
     });
+
   } catch (error) {
     console.error("PDF deletion error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       error: "Unable to delete PDF.",
     });
   }
 });
 
+// --------------------------------------------------
+// 5. List Uploaded Documents
+// --------------------------------------------------
+
 router.get("/", async (req, res) => {
   try {
-    const records = await collection.get({
-      include: ["metadatas"],
-    });
+    // 1. Retrieve all points from Qdrant
+    const records = await getAllPoints();
 
+    // 2. Group chunks by uploadId
     const documents = new Map();
 
-    records.metadatas.forEach((metadata) => {
+    records.forEach((point) => {
+      const metadata = point.payload;
+
       if (!metadata?.uploadId) return;
 
       const uploadId = metadata.uploadId;
@@ -456,45 +608,26 @@ router.get("/", async (req, res) => {
       documents.get(uploadId).totalChunks++;
     });
 
-    res.json({
+    // 3. Return document list
+    return res.json({
       totalDocuments: documents.size,
+
       documents: Array.from(documents.values()),
     });
+
   } catch (error) {
     console.error("Document listing error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       error: "Unable to retrieve documents.",
     });
   }
 });
 
-//for fun
+// --------------------------------------------------
+// 6. Multer and General Error Handling
+// --------------------------------------------------
 
-// router.delete("/deleteAll",async(req,res)=>{
-//   try{
-//       const results =await collection.get({
-//     include: ["metadatas"],
-//   })
-
-//   const ids = results.ids
-
-//   await collection.delete({
-//       ids: ids,
-//     });
-
-//     res.status(200).json({
-//       message:"All data deleted successfully"
-//     })
-//   }catch(err){
-//     console.error("Document listing error:", error);
-
-//     res.status(500).json({
-//       error: "Unable to retrieve documents.",
-//     });
-//   }
-
-// });
 router.use((err, req, res, next) => {
   if (err instanceof multer.MulterError) {
     return res.status(400).json({
