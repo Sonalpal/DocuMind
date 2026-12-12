@@ -1,7 +1,6 @@
 
-import { useEffect, useState } from "react";
-
-import API_URL from "../api"
+import { useState, useEffect } from "react";
+import API_URL from "./api";
 
 function DocumentList({
   refresh,
@@ -13,6 +12,7 @@ function DocumentList({
   const [error, setError] = useState("");
   const [deleteLoadingId, setDeleteLoadingId] = useState(null);
 
+  // Fetch all uploaded documents
   useEffect(() => {
     const fetchDocuments = async () => {
       try {
@@ -20,16 +20,33 @@ function DocumentList({
         setError("");
 
         const response = await fetch(
-          `${API_URL}/api/documents"`
+          `${API_URL}/api/documents`
         );
 
-        const data = await response.json();
+        const responseText = await response.text();
+
+        if (!responseText.trim()) {
+          throw new Error("Server returned an empty response.");
+        }
+
+        let data;
+
+        try {
+          data = JSON.parse(responseText);
+        } catch {
+          throw new Error(
+            "Server returned an invalid response. Check the API URL."
+          );
+        }
 
         if (!response.ok) {
-          throw new Error(data.error || "Failed to fetch documents.");
+          throw new Error(
+            data.error || "Failed to fetch documents."
+          );
         }
 
         setDocuments(data.documents || []);
+
       } catch (error) {
         setError(error.message);
       } finally {
@@ -40,6 +57,7 @@ function DocumentList({
     fetchDocuments();
   }, [refresh]);
 
+  // Delete a document
   const handleDelete = async (doc) => {
     const confirmed = window.confirm(
       `Are you sure you want to delete "${doc.filename}"?`
@@ -58,10 +76,26 @@ function DocumentList({
         }
       );
 
-      const data = await response.json();
+      const responseText = await response.text();
+
+      if (!responseText.trim()) {
+        throw new Error("Server returned an empty response.");
+      }
+
+      let data;
+
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        throw new Error(
+          "Server returned an invalid response."
+        );
+      }
 
       if (!response.ok) {
-        throw new Error(data.error || "Failed to delete PDF.");
+        throw new Error(
+          data.error || "Failed to delete PDF."
+        );
       }
 
       setDocuments((previousDocuments) =>
@@ -73,6 +107,7 @@ function DocumentList({
       if (selectedUploadId === doc.uploadId) {
         onSelectDocument(null);
       }
+
     } catch (error) {
       setError(error.message);
     } finally {
@@ -82,6 +117,7 @@ function DocumentList({
 
   return (
     <div className="document-list">
+
       <div className="document-toolbar">
         <div>
           <h3>Uploaded Files</h3>
@@ -105,7 +141,9 @@ function DocumentList({
       )}
 
       {!loading && error && (
-        <div className="document-error">{error}</div>
+        <div className="document-error">
+          {error}
+        </div>
       )}
 
       {!loading && documents.length === 0 && !error && (
@@ -118,7 +156,9 @@ function DocumentList({
 
       {!loading && documents.length > 0 && (
         <div className="documents-table-wrap">
+
           <table className="documents-table">
+
             <thead>
               <tr>
                 <th>Document</th>
@@ -146,6 +186,7 @@ function DocumentList({
                         <div className="table-pdf-icon">
                           PDF
                         </div>
+
                         <span title={doc.filename}>
                           {doc.filename}
                         </span>
@@ -162,12 +203,15 @@ function DocumentList({
                           isSelected ? "selected-status" : ""
                         }`}
                       >
-                        {isSelected ? "Selected" : "Available"}
+                        {isSelected
+                          ? "Selected"
+                          : "Available"}
                       </span>
                     </td>
 
                     <td>
                       <div className="document-actions">
+
                         <button
                           className={`table-select-btn ${
                             isSelected ? "deselect-btn" : ""
@@ -187,17 +231,22 @@ function DocumentList({
                           disabled={isDeleting}
                           onClick={() => handleDelete(doc)}
                         >
-                          {isDeleting ? "Deleting..." : "Delete"}
+                          {isDeleting
+                            ? "Deleting..."
+                            : "Delete"}
                         </button>
+
                       </div>
                     </td>
                   </tr>
                 );
               })}
             </tbody>
+
           </table>
         </div>
       )}
+
     </div>
   );
 }
