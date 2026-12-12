@@ -506,12 +506,14 @@ ${chunk.document}`,
 // 4. Delete a PDF
 // --------------------------------------------------
 
+
 router.delete("/:uploadId", async (req, res) => {
+  let stage = "initializing";
+
   try {
     const { uploadId } = req.params;
 
-    // 1. Find all chunks belonging to this PDF
-    const existingChunks = await getAllPoints({
+    const filter = {
       must: [
         {
           key: "uploadId",
@@ -520,46 +522,57 @@ router.delete("/:uploadId", async (req, res) => {
           },
         },
       ],
-    });
+    };
 
-    // 2. Check whether PDF exists
+    // Step 1: Find matching chunks
+    stage = "fetching existing chunks";
+
+    const existingChunks = await getAllPoints(filter);
+
+    console.log("Matching chunks:", existingChunks.length);
+
     if (existingChunks.length === 0) {
       return res.status(404).json({
         error: "PDF not found.",
       });
     }
 
-    // 3. Delete all chunks belonging to this PDF
-    await qdrant.delete(COLLECTION_NAME, {
-      filter: {
-        must: [
-          {
-            key: "uploadId",
-            match: {
-              value: uploadId,
-            },
-          },
-        ],
-      },
+    // Step 2: Delete matching chunks
+    stage = "deleting chunks from Qdrant";
 
+    const deleteResult = await qdrant.delete(COLLECTION_NAME, {
+      filter,
       wait: true,
     });
+
+    console.log("Qdrant delete result:", deleteResult);
 
     return res.json({
       message: "PDF and its chunks deleted successfully.",
       uploadId,
       deletedChunks: existingChunks.length,
     });
+
   } catch (error) {
-    console.error("PDF deletion error:", error);
-    console.error("Qdrant error details:", error.data);
+    console.error("PDF deletion failed at stage:", stage);
+    console.error("Full error:", error);
+    console.error("Error data:", error.data);
+    console.error(
+      "Serialized error:",
+      JSON.stringify(error, Object.getOwnPropertyNames(error))
+    );
 
     return res.status(500).json({
       error: "Unable to delete PDF.",
-      details: error.data?.status?.error || error.message || "Unknown error",
+      stage,
+      details:
+        error.data?.status?.error ||
+        error.message ||
+        "Unknown error",
     });
   }
 });
+
 
 // --------------------------------------------------
 // 5. List Uploaded Documents
