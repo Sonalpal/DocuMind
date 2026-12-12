@@ -1,6 +1,8 @@
 
 import { useEffect, useState } from "react";
 
+import API_URL from "./api"
+
 function DocumentList({
   refresh,
   selectedUploadId,
@@ -18,7 +20,7 @@ function DocumentList({
         setError("");
 
         const response = await fetch(
-          "http://localhost:5000/api/documents"
+          `${API_URL}/api/documents"`
         );
 
         const data = await response.json();
@@ -50,7 +52,7 @@ function DocumentList({
       setError("");
 
       const response = await fetch(
-        `http://localhost:5000/api/documents/${doc.uploadId}`,
+        `${API_URL}/api/documents/${doc.uploadId}`,
         {
           method: "DELETE",
         }

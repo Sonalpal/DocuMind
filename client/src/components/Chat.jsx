@@ -1,4 +1,5 @@
 import { useState } from "react";
+import API_URL from "./api"
 
 function Chat({ selectedUploadId }) {
   const [query, setQuery] = useState("");
@@ -30,7 +31,7 @@ function Chat({ selectedUploadId }) {
       }
 
       // 3. Send the question to the backend
-      const response = await fetch("http://localhost:5000/api/documents/ask", {
+      const response = await fetch(`${API_URL}/api/documents/ask`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

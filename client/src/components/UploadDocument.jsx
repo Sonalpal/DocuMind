@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+
+import API_URL from "./api"
 
 function UploadDocument({ onUploadSuccess }) {
   const [file, setFile] = useState(null);
@@ -33,7 +34,7 @@ function UploadDocument({ onUploadSuccess }) {
       setMessage("Uploading and processing your PDF...");
 
       const response = await fetch(
-        "http://localhost:5000/api/documents/upload",
+        `${API_URL}/api/documents/upload`,
         {
           method: "POST",
           body: formData,
